@@ -1,0 +1,114 @@
+# ISH Action Registry — THE single trust anchor.
+#
+# ISH derives ALL authority from this file. An incoming request can only name
+# an action and supply param values; nothing in a request payload can add to,
+# override, or bypass what is declared here.
+#
+# hosts — execution targets. ISH reaches a target over SSH with its dedicated
+# key (BatchMode, pinned known_hosts). The target side independently restricts
+# that key: dedicated low-privilege user + forced-command gate, so even a
+# compromised ISH can only run what the target's gate allows (defense in
+# depth — neither side trusts the other fully).
+#
+# One block per action:
+#   description — human-readable summary (also surfaced to GIBR)
+#   tier        — auto | discord-gated | typed-confirmation
+#   host        — optional; a key from hosts. Absent = run in ISH's own
+#                 container (local)
+#   params      — every param needs an exact-match string enum
+#   command     — argv template; {param} placeholders swap per-token, no shell
+#   timeout     — hard kill in seconds (covers the whole SSH round trip)
+
+version: 2
+
+# ct120 removed 2026-07-10 — CT retired in the dashboard consolidation
+# (stopped, pending destroy). get_service_status retargeted to ct126.
+hosts:
+  ct126:
+    address: 192.0.2.46
+    user: ish
+
+#   llm_tool    — optional bool (default false); marks an action the LLM
+#                 orchestrator (gibr-tools /diagnose) may expose to the model
+#                 as a tool. Only auto-tier + llm_tool actions are ever
+#                 visible to GIBR. Write actions stay false: the model
+#                 diagnoses, it does not operate.
+
+actions:
+  get_service_status:
+    description: >-
+      Check whether a systemd unit on the jobspy host (CT126) is currently
+      active. Returns "active", "inactive", or "failed".
+    tier: auto
+    llm_tool: true
+    host: ct126
+    params:
+      service:
+        enum:
+          - jobspy
+          - jobspy.service
+          - jobspy-scrape.service
+          - jobspy-scrape.timer
+          - jobspy-curator.service
+          # jobspy-curator.timer removed 2026-07-11 — unit retired (PR #35:
+          # curator chains via OnSuccess= on the scrape service now)
+          - jobspy-curator-bebop.service
+    command: "systemctl is-active {service}"
+    timeout: 10
+
+  get_service_logs:
+    description: >-
+      Fetch the last 30 journal lines for a jobspy unit on CT126 — use to
+      explain WHY a unit is failed/flagged or what its most recent run did.
+    tier: auto
+    llm_tool: true
+    host: ct126
+    params:
+      unit:
+        enum:
+          - jobspy.service
+          - jobspy-scrape.service
+          - jobspy-curator.service
+          - jobspy-curator-bebop.service
+    command: "journalctl -u {unit} -n 30 --no-pager -o short-iso"
+    timeout: 15
+
+  # v0.6: the first FIX action. During autonomous alert triage GIBR may
+  # request a restart of a genuinely-failed jobspy unit; it parks like every
+  # discord-gated action, and the triage message arrives with the approval
+  # reactions already armed. approval_ttl 900s: alert triage happens at 3am —
+  # the default interactive window is too short for a human to wake up.
+  restart_service:
+    description: >-
+      Restart a jobspy unit on CT126 to recover it from a failed or wedged
+      state. Requires human approval before it executes.
+    tier: discord-gated
+    llm_tool: true
+    host: ct126
+    params:
+      unit:
+        enum:
+          - jobspy.service
+          - jobspy-scrape.service
+          - jobspy-curator.service
+    command: "systemctl restart {unit}"
+    timeout: 30
+    approval_ttl: 900
+
+  # v0.4: gated + exposed to the model. GIBR may REQUEST a curator run, but
+  # ISH parks it pending a human Discord reaction — the model never fires a
+  # write action on its own.
+  run_curator:
+    description: >-
+      Request a JobSpy curator run on CT126 (bebop variant uses the gaming-PC
+      GPU when it is on). Requires human approval before it executes.
+    tier: discord-gated
+    llm_tool: true
+    host: ct126
+    params:
+      service:
+        enum:
+          - jobspy-curator-bebop.service
+          - jobspy-curator.service
+    command: "systemctl start --no-block {service}"
+    timeout: 15

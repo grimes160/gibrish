@@ -1,0 +1,71 @@
+# GIBRISH services — example compose.
+# Bring your own: Ollama (native GPU host), LiteLLM, Prometheus + Loki,
+# Alertmanager, and (optionally) an n8n/webhook hop between bot and gibr-tools.
+# Copy to docker-compose.yml and adjust endpoints for your network.
+
+name: gibrish
+
+services:
+
+  discord-bot:
+    build: ./discord-bot
+    container_name: discord-bot
+    restart: unless-stopped
+    environment:
+      - DISCORD_BOT_TOKEN=${DISCORD_BOT_TOKEN}
+      # Where @mention messages are POSTed. Point at your pipeline entry —
+      # gibr-tools /diagnose directly, or an n8n webhook in front of it.
+      - N8N_WEBHOOK_URL=${N8N_WEBHOOK_URL:-http://gibr-tools:8100/diagnose}
+      - ISH_URL=http://ish:8200
+      - ISH_TOKEN=${ISH_TOKEN}
+      # v0.6 proactive triage: gibr-tools pushes alert verdicts to the bot's
+      # :8300/notify (docker network only — deliberately NOT in ports:).
+      # ALERT_CHANNEL_ID = snowflake of the Discord alerts channel.
+      - NOTIFY_TOKEN=${ISH_TOKEN}
+      - ALERT_CHANNEL_ID=${ALERT_CHANNEL_ID:-0}
+      - PYTHONUNBUFFERED=1
+
+  gibr-tools:
+    build: ./gibr
+    container_name: gibr-tools
+    restart: unless-stopped
+    ports:
+      - "8100:8100"
+    volumes:
+      # RAG: your docs repo is the ingest source; gibr-rag holds the Chroma
+      # store + embedding cache + log archive — must persist across recreates
+      - ./:/repo:ro
+      - gibr-rag:/data
+    environment:
+      - LITELLM_URL=${LITELLM_URL:-http://litellm:4000}
+      - PROMETHEUS_URL=${PROMETHEUS_URL:-http://prometheus:9090}
+      - LOKI_URL=${LOKI_URL:-http://loki:3100}
+      # Comma-separated IPs of bare-metal hosts whose /proc/loadavg is real
+      # (Proxmox LXCs report the host's — leave empty to skip load checks)
+      - LOADAVG_REAL_HOSTS=${LOADAVG_REAL_HOSTS:-}
+      - ISH_URL=http://ish:8200
+      - ISH_TOKEN=${ISH_TOKEN}
+      - RAG_DATA=/data
+      - REPO_PATH=/repo
+      # Alertmanager webhook target is :8100/alert; verdicts push here
+      - BOT_NOTIFY_URL=http://discord-bot:8300/notify
+      - NOTIFY_TOKEN=${ISH_TOKEN}
+
+  # ISH — zero-trust execution daemon. Requires ISH_TOKEN in .env.
+  # Remote actions run over SSH as the target's dedicated `ish` user
+  # (key + pinned known_hosts mounted read-only from ./ish-ssh; the target
+  # side enforces a forced-command gate on top — see README).
+  ish:
+    build: ./ish
+    container_name: ish
+    restart: unless-stopped
+    ports:
+      - "8200:8200"
+    environment:
+      - ISH_TOKEN=${ISH_TOKEN}
+      - ISH_LOKI_URL=${LOKI_URL:-http://loki:3100}
+    volumes:
+      - ./ish-ssh:/ssh:ro
+
+volumes:
+  gibr-rag:
