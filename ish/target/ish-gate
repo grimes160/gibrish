@@ -1,0 +1,64 @@
+#!/bin/sh
+# ISH target-side gate — installed at /usr/local/bin/ish-gate on every host
+# ISH can reach, wired in as the forced command for the ish key:
+#
+#   restrict,command="/usr/local/bin/ish-gate" ssh-ed25519 AAAA... ish@gibr
+#
+# sshd runs this instead of whatever the client asked for; the client's
+# request arrives in SSH_ORIGINAL_COMMAND and runs only if it matches the
+# allowlist below. ISH already validates requests against actions.yaml, but
+# zero trust cuts both ways: the target does not trust ISH either, so a
+# compromised ISH (or stolen key) still can't run anything this gate
+# doesn't allow.
+
+case "$SSH_ORIGINAL_COMMAND" in
+  "systemctl is-active "*)
+    unit="${SSH_ORIGINAL_COMMAND#systemctl is-active }"
+    case "$unit" in
+      *[!A-Za-z0-9_.@-]*|"")
+        echo "ish-gate: invalid unit name" >&2
+        exit 64
+        ;;
+    esac
+    exec systemctl is-active "$unit"
+    ;;
+  "systemctl start --no-block "*)
+    unit="${SSH_ORIGINAL_COMMAND#systemctl start --no-block }"
+    case "$unit" in
+      *[!A-Za-z0-9_.@-]*|"")
+        echo "ish-gate: invalid unit name" >&2
+        exit 64
+        ;;
+    esac
+    exec sudo systemctl start --no-block "$unit"
+    ;;
+  "systemctl restart "*)
+    unit="${SSH_ORIGINAL_COMMAND#systemctl restart }"
+    case "$unit" in
+      *[!A-Za-z0-9_.@-]*|"")
+        echo "ish-gate: invalid unit name" >&2
+        exit 64
+        ;;
+    esac
+    # sudoers on this host enumerates the exact units allowed — the gate
+    # restricts shape, sudoers is the last line of defense on the set.
+    exec sudo systemctl restart "$unit"
+    ;;
+  "journalctl -u "*" -n 30 --no-pager -o short-iso")
+    unit="${SSH_ORIGINAL_COMMAND#journalctl -u }"
+    unit="${unit% -n 30 --no-pager -o short-iso}"
+    case "$unit" in
+      *[!A-Za-z0-9_.@-]*|"")
+        echo "ish-gate: invalid unit name" >&2
+        exit 64
+        ;;
+    esac
+    # fixed line count + no-pager are part of the matched shape above — the
+    # unit name is the only variable. Needs ish in group systemd-journal.
+    exec journalctl -u "$unit" -n 30 --no-pager -o short-iso
+    ;;
+  *)
+    echo "ish-gate: command not allowed" >&2
+    exit 64
+    ;;
+esac
