@@ -303,8 +303,8 @@ the only place executable authority lives.
 ## Tests
 
 ```bash
-pip install pytest fastapi httpx pyyaml requests
-pytest tests/ -v    # 104 tests; no lab, GPU, or network required
+python3 -m venv .venv && .venv/bin/pip install -r tests/requirements.txt
+.venv/bin/pytest tests/ -v    # 104 tests; no lab, GPU, or network required
 ```
 
 ## Version history

@@ -75,9 +75,17 @@ class TestCollectDocChunks:
         (tmp_path / "docs").mkdir()
         (tmp_path / "docs" / "note.md").write_text("## Runbook\n" + "r" * 200)
         (tmp_path / "docs" / "skip.txt").write_text("not markdown")
+        (tmp_path / "docs" / "runbooks").mkdir()
+        (tmp_path / "docs" / "runbooks" / "grafana.md").write_text(
+            "## Restart procedure\n" + "g" * 200
+        )
         chunks = rag.collect_doc_chunks(repo=str(tmp_path))
         sources = {c["meta"]["source"] for c in chunks}
-        assert sources == {"LABSTATE.md", "docs/note.md"}
+        assert sources == {
+            "LABSTATE.md",
+            "docs/note.md",
+            "docs/runbooks/grafana.md",
+        }
 
 
 class TestLogDigests:
