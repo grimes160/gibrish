@@ -95,13 +95,15 @@ def collect_doc_chunks(repo: str = REPO_PATH) -> list[dict]:
                 chunks.extend(chunk_markdown(f.read(), rel))
     docs_dir = os.path.join(repo, DOCS_DIR)
     if os.path.isdir(docs_dir):
-        for name in sorted(os.listdir(docs_dir)):
-            if not name.endswith(".md"):
-                continue
-            with open(
-                os.path.join(docs_dir, name), encoding="utf-8", errors="replace"
-            ) as f:
-                chunks.extend(chunk_markdown(f.read(), f"{DOCS_DIR}/{name}"))
+        for root, dirs, names in os.walk(docs_dir):
+            dirs.sort()
+            for name in sorted(names):
+                if not name.endswith(".md"):
+                    continue
+                path = os.path.join(root, name)
+                rel = os.path.relpath(path, repo).replace(os.sep, "/")
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    chunks.extend(chunk_markdown(f.read(), rel))
     return chunks
 
 
